@@ -40,6 +40,13 @@ PHASE_MAP = {
     "phase vi": "Phase 6", "phase 6": "Phase 6",
 }
 
+# Spelling variants of a sector name, mapped to one name.
+SECTOR_MAP = {"service": "services"}
+
+# The four main programme sectors. Charts that compare sectors can limit
+# themselves to these (anything else, like "other", is a small leftover group).
+MAIN_SECTORS = ["agri & value addition", "manufacturing", "services", "trade"]
+
 LOAN_SOURCE_COLS = [
     "from_clf", "from_bank", "from_mfi", "from_family_friends",
     "from_rang_de", "from_nbfc", "from_government_scheme",
@@ -138,6 +145,10 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 
     if "phase" in df.columns:
         df["phase"] = df["phase"].map(PHASE_MAP).fillna(df["phase"])
+
+    # "service" and "services" are the same sector, entered two ways.
+    if "sector1" in df.columns:
+        df["sector1"] = df["sector1"].replace(SECTOR_MAP)
 
     if "is_green" in df.columns:
         df["is_green_flag"] = df["is_green"].eq("green")
