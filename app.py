@@ -39,7 +39,8 @@ import plotly.io as pio
 import requests
 import streamlit as st
 
-from data_utils import load_data, apply_filters, split_multiselect_counts, DATE_COL, LOAN_SOURCE_COLS
+from data_utils import (load_data, apply_filters, split_multiselect_counts, DATE_COL,
+                        LOAN_SOURCE_COLS, MAIN_SECTORS)
 from kpi_utils import compute_kpis, format_indian_number
 from targets_utils import target_vs_achieved, METRIC_LABELS
 
@@ -702,6 +703,10 @@ if f_tech:
 if f_trad:
     fdf = fdf[fdf[TRAD_LBL].isin(f_trad)]
 
+# Sector-wise charts use only the four main sectors. "other" and blank
+# sectors are left out of those charts, but stay in every KPI total.
+sdf = fdf[fdf["sector1"].isin(MAIN_SECTORS)] if "sector1" in fdf.columns else fdf
+
 _filter_values = [f_districts, f_blocks, f_villages, f_agencies, f_coordinators,
                   f_phases, f_genders, f_tech, f_trad, f_fys, f_date_range]
 _n_active = sum(bool(x) for x in _filter_values)
@@ -724,7 +729,7 @@ st.markdown(f"""
     <div>
         <div class="mck-eyebrow">Monitoring &amp; Evaluation &middot; Sustainable Entrepreneurship Group</div>
         <h1>SEG Data Dashboard</h1>
-        <p>Timeframe: 2017 to 16th November, 2026</p>
+        <p>Timeframe: 2017 to 17th September, 2026</p>
     </div>
     <div class="mck-runmeta">
         <div>Records<b>{len(fdf):,}</b></div>
@@ -871,9 +876,9 @@ with c1:
 with c2:
     st.subheader("Loan amount by source (stacked, by sector)")
     melt_cols = [c for c in LOAN_SOURCE_COLS if c in fdf.columns]
-    if len(melt_cols) and "sector1" in fdf.columns:
+    if len(melt_cols) and "sector1" in sdf.columns:
         stacked = (
-            fdf.groupby("sector1")[melt_cols].sum()
+            sdf.groupby("sector1")[melt_cols].sum()
             .rename(columns=lambda c: c.replace("from_", "").replace("_", " ").title())
         )
         stacked = stacked.loc[stacked.sum(axis=1).sort_values(ascending=False).index]
@@ -971,8 +976,8 @@ if TECH_COL or TRAD_COL:
                "not as average ticket size among borrowers.")
 
 st.subheader("Investment vs. Loan Amount by Sector")
-if {"total_investment", "total_loan_amount", "sector1"}.issubset(fdf.columns):
-    plot_df = fdf.dropna(subset=["total_investment", "total_loan_amount", "sector1"])
+if {"total_investment", "total_loan_amount", "sector1"}.issubset(sdf.columns):
+    plot_df = sdf.dropna(subset=["total_investment", "total_loan_amount", "sector1"])
     melt = plot_df.melt(id_vars="sector1", value_vars=["total_investment", "total_loan_amount"],
                          var_name="metric", value_name="amount")
     fig = px.box(
@@ -985,11 +990,13 @@ if {"total_investment", "total_loan_amount", "sector1"}.issubset(fdf.columns):
 st.subheader("Loan-to-Savings Ratio")
 if {"total_loan_amount", "individual_saving_invested"}.issubset(fdf.columns):
     ratio_dim = "sector1"
-    if ratio_dim in fdf.columns:
-        ratio_agg = fdf.groupby(ratio_dim).agg(
+    if ratio_dim in sdf.columns:
+        ratio_agg = sdf.groupby(ratio_dim).agg(
             loan=("total_loan_amount", "sum"),
             savings=("individual_saving_invested", "sum"),
         ).reset_index()
+        # Only the four main sectors; small leftover groups like "other" are dropped.
+        ratio_agg = ratio_agg[ratio_agg[ratio_dim].isin(MAIN_SECTORS)]
         ratio_agg = ratio_agg[ratio_agg["savings"] > 0]
         ratio_agg["ratio"] = ratio_agg["loan"] / ratio_agg["savings"]
         ratio_agg = ratio_agg.sort_values("ratio", ascending=True)
@@ -1003,7 +1010,8 @@ if {"total_loan_amount", "individual_saving_invested"}.issubset(fdf.columns):
         show(fig)
         st.caption("A ratio above 1 means loan mobilization outpaces personal savings invested in that "
                    "group — useful as a rough proxy for reliance on external credit vs. self-funding. "
-                   "Groups with zero recorded savings are excluded to avoid a divide-by-zero distortion.")
+                   "Groups with zero recorded savings are excluded to avoid a divide-by-zero distortion. "
+                   "Only the four main sectors are shown.")
 
 
 # ---------------------------------------------------------------------------
@@ -1015,8 +1023,8 @@ section("03", "Sector &amp; Enterprise Deep-Dive", "Composition of the portfolio
 c1, c2 = st.columns([1, 1])
 with c1:
     st.subheader("Enterprises per sector")
-    if "sector1" in fdf.columns:
-        counts = fdf["sector1"].value_counts().reset_index()
+    if "sector1" in sdf.columns:
+        counts = sdf["sector1"].value_counts().reset_index()
         counts.columns = ["sector1", "count"]
         tab_bar, tab_pie = st.tabs(["Bar", "Pie"])
         with tab_bar:
@@ -1040,10 +1048,10 @@ with c2:
         fig.update_layout(yaxis={"categoryorder": "total ascending"}, yaxis_title="", xaxis_title="Entrepreneurs")
         show(fig)
 
-if {"sector1", "enterprise_type"}.issubset(fdf.columns):
+if {"sector1", "enterprise_type"}.issubset(sdf.columns):
     st.subheader("Top 10 enterprise types — by selected sector")
-    sector_pick = st.selectbox("Sector", sorted(fdf["sector1"].dropna().unique()))
-    sub = fdf[fdf["sector1"] == sector_pick]
+    sector_pick = st.selectbox("Sector", sorted(sdf["sector1"].dropna().unique()))
+    sub = sdf[sdf["sector1"] == sector_pick]
     top10_sector = sub["enterprise_type"].value_counts().head(10).reset_index()
     top10_sector.columns = ["enterprise_type", "count"]
     fig = px.bar(top10_sector, x="count", y="enterprise_type", orientation="h", template=PLOTLY_TEMPLATE,
@@ -1080,8 +1088,8 @@ if TECH_COL or TRAD_COL:
     cc1, cc2 = st.columns(2)
     with cc1:
         st.caption("Tech-enabled share by sector (% of classified records)")
-        if TECH_COL and "sector1" in fdf.columns:
-            g = share_table(fdf, "sector1", "is_tech_enabled", "tech_pct").sort_values("tech_pct")
+        if TECH_COL and "sector1" in sdf.columns:
+            g = share_table(sdf, "sector1", "is_tech_enabled", "tech_pct").sort_values("tech_pct")
             fig = px.bar(g, x="tech_pct", y="sector1", orientation="h", template=PLOTLY_TEMPLATE,
                          color_discrete_sequence=[CYAN],
                          labels={"tech_pct": "% tech-enabled", "sector1": "Sector"},
@@ -1092,8 +1100,8 @@ if TECH_COL or TRAD_COL:
             show(fig)
     with cc2:
         st.caption("Non-traditional share by sector (% of classified records)")
-        if TRAD_COL and "sector1" in fdf.columns:
-            g = share_table(fdf, "sector1", "is_non_traditional", "nontrad_pct").sort_values("nontrad_pct")
+        if TRAD_COL and "sector1" in sdf.columns:
+            g = share_table(sdf, "sector1", "is_non_traditional", "nontrad_pct").sort_values("nontrad_pct")
             fig = px.bar(g, x="nontrad_pct", y="sector1", orientation="h", template=PLOTLY_TEMPLATE,
                          color_discrete_sequence=[GREEN],
                          labels={"nontrad_pct": "% non-traditional", "sector1": "Sector"},
@@ -1106,8 +1114,8 @@ if TECH_COL or TRAD_COL:
     cc1, cc2 = st.columns(2)
     with cc1:
         st.caption("Enterprise character by sector (record counts)")
-        if TECH_COL and "sector1" in fdf.columns:
-            ct = fdf.groupby(["sector1", TECH_LBL]).size().reset_index(name="count")
+        if TECH_COL and "sector1" in sdf.columns:
+            ct = sdf.groupby(["sector1", TECH_LBL]).size().reset_index(name="count")
             fig = px.bar(ct, x="sector1", y="count", color=TECH_LBL, barmode="stack",
                          template=PLOTLY_TEMPLATE, color_discrete_map=TECH_COLORS,
                          category_orders={TECH_LBL: TECH_ORDER})
@@ -1115,8 +1123,8 @@ if TECH_COL or TRAD_COL:
             show(fig)
     with cc2:
         st.caption("Traditional / non-traditional by sector (record counts)")
-        if TRAD_COL and "sector1" in fdf.columns:
-            ct = fdf.groupby(["sector1", TRAD_LBL]).size().reset_index(name="count")
+        if TRAD_COL and "sector1" in sdf.columns:
+            ct = sdf.groupby(["sector1", TRAD_LBL]).size().reset_index(name="count")
             fig = px.bar(ct, x="sector1", y="count", color=TRAD_LBL, barmode="stack",
                          template=PLOTLY_TEMPLATE, color_discrete_map=TRAD_COLORS,
                          category_orders={TRAD_LBL: TRAD_ORDER})
@@ -1150,21 +1158,21 @@ if TECH_COL or TRAD_COL:
 
     with st.expander("Enterprise character cross-tab (counts and shares)"):
         rows = []
-        if "sector1" in fdf.columns:
-            base = fdf.groupby("sector1").size().rename("records")
+        if "sector1" in sdf.columns:
+            base = sdf.groupby("sector1").size().rename("records")
             tbl = pd.concat([
                 base,
-                fdf.groupby("sector1")["is_tech_enabled"].mean().mul(100).round(1).rename("% tech-enabled"),
-                fdf.groupby("sector1")["is_non_traditional"].mean().mul(100).round(1).rename("% non-traditional"),
-                fdf.groupby("sector1")["is_tech_enabled"].count().rename("classified records"),
+                sdf.groupby("sector1")["is_tech_enabled"].mean().mul(100).round(1).rename("% tech-enabled"),
+                sdf.groupby("sector1")["is_non_traditional"].mean().mul(100).round(1).rename("% non-traditional"),
+                sdf.groupby("sector1")["is_tech_enabled"].count().rename("classified records"),
             ], axis=1).reset_index().rename(columns={"sector1": "Sector", "records": "Records"})
             st.dataframe(tbl, width='stretch', hide_index=True)
 
 c3, c4 = st.columns(2)
 with c3:
     st.subheader("Gender distribution by sector")
-    if {"sector1", "gender"}.issubset(fdf.columns):
-        ct = fdf.groupby(["sector1", "gender"]).size().reset_index(name="count")
+    if {"sector1", "gender"}.issubset(sdf.columns):
+        ct = sdf.groupby(["sector1", "gender"]).size().reset_index(name="count")
         fig = px.bar(ct, x="sector1", y="count", color="gender", barmode="stack",
                      template=PLOTLY_TEMPLATE, color_discrete_sequence=COLOR_SEQ)
         fig.update_layout(xaxis_title="", yaxis_title="Entrepreneurs")
@@ -1172,16 +1180,16 @@ with c3:
 
 with c4:
     st.subheader("Social category distribution by sector")
-    if {"sector1", "social_category"}.issubset(fdf.columns):
-        ct = fdf.groupby(["sector1", "social_category"]).size().reset_index(name="count")
+    if {"sector1", "social_category"}.issubset(sdf.columns):
+        ct = sdf.groupby(["sector1", "social_category"]).size().reset_index(name="count")
         fig = px.bar(ct, x="sector1", y="count", color="social_category", barmode="stack",
                      template=PLOTLY_TEMPLATE, color_discrete_sequence=COLOR_SEQ)
         fig.update_layout(xaxis_title="", yaxis_title="Entrepreneurs")
         show(fig)
 
 st.subheader("District × Sector heatmap")
-if {"district1", "sector1"}.issubset(fdf.columns):
-    pivot = pd.crosstab(fdf["district1"], fdf["sector1"])
+if {"district1", "sector1"}.issubset(sdf.columns):
+    pivot = pd.crosstab(sdf["district1"], sdf["sector1"])
     if pivot.size:
         fig = px.imshow(
             pivot, template=PLOTLY_TEMPLATE, color_continuous_scale=[[0, "#14304A"], [1, CYAN]], aspect="auto",
